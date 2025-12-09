@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>麻將賓果</title>
+    <!-- 引入 Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自定義 Tailwind 配置 */
+        :root {
+            --mahjong-green: #38a169; /* 翡翠綠 */
+            --mahjong-red: #e53e3e; /* 硃砂紅 */
+            --mahjong-white: #f7fafc; /* 瓷白 */
+        }
+        .mahjong-card {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            border: 4px solid var(--mahjong-green);
+        }
+        .bingo-cell {
+            width: 20%;
+            padding-top: 20%; /* 確保是正方形 */
+            position: relative;
+            cursor: pointer;
+            transition: transform 0.1s ease-in-out, background-color 0.2s;
+            background-color: var(--mahjong-white);
+            border: 1px solid #e2e8f0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            font-weight: bold;
+            user-select: none;
+            overflow: hidden;
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            font-size: 1rem;
+        }
+        .cell-content {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 4px;
+        }
+        .bingo-cell:hover:not(.hit, .free) {
+            background-color: #f0fff4;
+            transform: scale(1.05);
+            z-index: 10;
+        }
+        .bingo-cell.hit {
+            background-color: var(--mahjong-green);
+            color: var(--mahjong-white);
+            text-shadow: 0 0 5px #000;
+        }
+        .bingo-cell.free {
+            background-color: #4c51bf; /* 自由格特殊顏色 */
+            color: white;
+        }
+        .drawn-tile-display {
+            border: 4px solid var(--mahjong-red);
+            color: var(--mahjong-red);
+            background-color: var(--mahjong-white);
+            font-size: 3rem;
+            line-height: 1;
+            box-shadow: 0 0 15px rgba(229, 63, 63, 0.5);
+        }
+
+        /* 萬子、筒子、索子、字牌的特殊樣式 */
+        .tile-wan { font-size: 1.5rem; }
+        .tile-tong { font-size: 1.5rem; }
+        .tile-suo { font-size: 1.5rem; }
+        .tile-dragon { color: var(--mahjong-red); font-size: 1.8rem; }
+        .tile-wind { color: #2d3748; font-size: 1.8rem; }
+
+        /* 賓果線動畫 */
+        @keyframes bingo-flash {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.05); opacity: 0.8; }
+        }
+        .bingo-line {
+            animation: bingo-flash 0.5s infinite alternate;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 flex items-center justify-center min-h-screen p-4">
+
+    <div id="game-container" class="w-full max-w-4xl mx-auto p-6 bg-white rounded-xl mahjong-card flex flex-col lg:flex-row gap-6">
+
+        <!-- 遊戲狀態與控制區 -->
+        <div class="lg:w-1/3 space-y-6">
+            <h1 class="text-3xl font-extrabold text-gray-800 text-center border-b-2 pb-2 border-gray-200">🀄 麻將賓果 🀄</h1>
+
+            <!-- 摸到的牌顯示區 -->
+            <div class="text-center">
+                <p class="text-lg font-semibold text-gray-600 mb-2">當前摸到的牌:</p>
+                <div id="drawn-tile" class="drawn-tile-display inline-flex items-center justify-center rounded-lg w-32 h-32 p-4 text-center font-black">
+                    開始
+                </div>
+            </div>
+
+            <!-- 剩餘牌數與按鈕 -->
+            <div class="space-y-3">
+                <p id="remaining-count" class="text-center text-sm text-gray-500">牌堆剩餘 34 張</p>
+                <button id="draw-button" class="w-full py-3 bg-red-600 text-white font-bold text-xl rounded-lg hover:bg-red-700 transition duration-150 shadow-lg shadow-red-300">
+                    摸下一張牌
+                </button>
+                <button id="reset-button" class="w-full py-2 bg-gray-400 text-white font-semibold rounded-lg hover:bg-gray-500 transition duration-150">
+                    重新開始
+                </button>
+            </div>
+
+            <!-- 遊戲訊息區 -->
+            <div id="message-box" class="min-h-[6rem] bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-lg text-yellow-800 text-sm italic font-medium">
+                點擊「摸下一張牌」開始遊戲。在賓果盤上點擊匹配的牌來標記。
+            </div>
+        </div>
+
+        <!-- 賓果盤區 -->
+        <div class="lg:w-2/3 flex flex-col items-center">
+            <div id="bingo-grid" class="w-full max-w-lg aspect-square flex flex-wrap mahjong-card rounded-xl overflow-hidden">
+                <!-- 賓果格子將由 JavaScript 填充 -->
+            </div>
+        </div>
+
+    </div>
+
+    <script type="text/javascript">
+        // ------------------------------------
+        // JavaScript 遊戲邏輯
+        // ------------------------------------
+
+        // 34 種不同的麻將牌型
+        const TILE_TYPES = [
+            // 萬子 (Characters)
+            ...Array.from({ length: 9 }, (_, i) => ({ type: '萬', value: `${i + 1}萬`, className: 'tile-wan text-blue-800' })),
+            // 筒子 (Dots)
+            ...Array.from({ length: 9 }, (_, i) => ({ type: '筒', value: `${i + 1}筒`, className: 'tile-tong text-green-700' })),
+            // 索子 (Bamboos)
+            ...Array.from({ length: 9 }, (_, i) => ({ type: '索', value: `${i + 1}索`, className: 'tile-suo text-green-900' })),
+            // 風牌 (Winds)
+            { type: '字', value: '東', className: 'tile-wind' },
+            { type: '字', value: '南', className: 'tile-wind' },
+            { type: '字', value: '西', className: 'tile-wind' },
+            { type: '字', value: '北', className: 'tile-wind' },
+            // 箭牌/三元牌 (Dragons)
+            { type: '字', value: '中', className: 'tile-dragon text-red-600' },
+            { type: '字', value: '發', className: 'tile-dragon text-green-600' },
+            { type: '字', value: '白', className: 'tile-wind' },
+        ];
+
+        // 遊戲狀態變數
+        let bingoCardTiles = []; // 賓果盤上的 25 個格子數據
+        let drawnPool = []; // 摸牌池，包含 34 種牌型
+        let drawnTile = null;
+        let isGameOver = false;
+
+        // DOM 元素
+        const gridElement = document.getElementById('bingo-grid');
+        const drawnTileElement = document.getElementById('drawn-tile');
+        const drawButton = document.getElementById('draw-button');
+        const resetButton = document.getElementById('reset-button');
+        const messageBox = document.getElementById('message-box');
+        const remainingCountElement = document.getElementById('remaining-count');
+
+
+        /**
+         * 隨機洗牌算法 (Fisher-Yates)
+         * @param {Array<T>} array 要洗牌的陣列
+         * @returns {Array<T>} 洗牌後的陣列
+         */
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        /**
+         * 創建賓果盤的牌組
+         * 選擇 TILE_TYPES 中隨機 24 張 + 1 張自由格 (福)
+         */
+        function createBingoCardData() {
+            // 1. 複製所有牌型並洗牌
+            const shuffledTypes = shuffleArray([...TILE_TYPES]);
+
+            // 2. 取前 24 張作為賓果盤的牌
+            const cardTiles = shuffledTypes.slice(0, 24).map(tile => ({
+                ...tile,
+                hit: false,
+                isFree: false
+            }));
+
+            // 3. 插入自由格 (中心點, 索引 12)
+            cardTiles.splice(12, 0, {
+                type: '福',
+                value: '福',
+                className: 'text-2xl font-black',
+                hit: true, // 自由格預設為已標記
+                isFree: true
+            });
+
+            bingoCardTiles = cardTiles;
+        }
+
+        /**
+         * 渲染賓果盤
+         */
+        function renderBingoCard() {
+            gridElement.innerHTML = '';
+            bingoCardTiles.forEach((tile, index) => {
+                const cell = document.createElement('div');
+                cell.className = `bingo-cell flex-shrink-0 ${tile.isFree ? 'free' : ''} ${tile.hit ? 'hit bingo-line' : ''}`;
+                cell.dataset.index = index;
+                cell.onclick = tile.isFree ? null : () => handleTileClick(index);
+
+                const content = document.createElement('div');
+                content.className = `cell-content ${tile.className} ${tile.isFree ? '' : 'text-gray-800'}`;
+                content.innerHTML = tile.value;
+                
+                cell.appendChild(content);
+                gridElement.appendChild(cell);
+            });
+        }
+
+        /**
+         * 檢查是否賓果
+         * @returns {boolean} 是否賓果
+         */
+        function checkForBingo() {
+            const size = 5;
+            const hits = bingoCardTiles.map(tile => tile.hit);
+
+            // 檢查所有連線 (水平, 垂直, 對角線)
+            const lines = [];
+
+            // 1. 水平線 (Rows)
+            for (let i = 0; i < size; i++) {
+                const row = [];
+                for (let j = 0; j < size; j++) {
+                    row.push(i * size + j);
+                }
+                lines.push(row);
+            }
+
+            // 2. 垂直線 (Columns)
+            for (let j = 0; j < size; j++) {
+                const col = [];
+                for (let i = 0; i < size; i++) {
+                    col.push(i * size + j);
+                }
+                lines.push(col);
+            }
+
+            // 3. 對角線 (Diagonals)
+            // 主對角線
+            lines.push(Array.from({ length: size }, (_, i) => i * size + i));
+            // 副對角線
+            lines.push(Array.from({ length: size }, (_, i) => i * size + (size - 1 - i)));
+
+            let bingoFound = false;
+            lines.forEach(line => {
+                const isBingo = line.every(index => hits[index]);
+                if (isBingo) {
+                    bingoFound = true;
+                    // 高亮賓果線
+                    line.forEach(index => {
+                        gridElement.children[index].classList.add('bingo-line');
+                    });
+                }
+            });
+
+            return bingoFound;
+        }
+
+        /**
+         * 處理用戶點擊賓果格子的事件
+         * @param {number} index 被點擊格子的索引
+         */
+        function handleTileClick(index) {
+            if (isGameOver || !drawnTile) {
+                showMessage("請先摸牌！");
+                return;
+            }
+
+            const clickedTile = bingoCardTiles[index];
+
+            if (clickedTile.hit) {
+                showMessage("這張牌已經標記了！");
+                return;
+            }
+
+            // 檢查點擊的牌是否與當前摸到的牌匹配
+            if (clickedTile.value === drawnTile.value) {
+                // 標記為已中
+                clickedTile.hit = true;
+                
+                // 重新渲染該格子
+                const cellElement = gridElement.children[index];
+                cellElement.classList.add('hit', 'bingo-line');
+                cellElement.classList.remove('text-gray-800'); // 移除非hit顏色
+
+                // 檢查是否賓果
+                if (checkForBingo()) {
+                    isGameOver = true;
+                    drawButton.disabled = true;
+                    drawnTileElement.innerHTML = '🎉';
+                    showMessage("恭喜！您成功賓果了！遊戲結束！");
+                    setTimeout(() => showMessage("太棒了，你做得很好！無論結果如何，享受遊戲的過程、隨機應變的能力，和享受那份連線成功的樂趣，都是最棒的收穫！繼續保持這份好運和專注力！"), 3000);
+                } else {
+                    showMessage(`太好了！您點中了 ${clickedTile.value}。繼續摸牌！`);
+                }
+            } else {
+                showMessage(`點錯了！當前是 ${drawnTile.value}，您點的是 ${clickedTile.value}。`, 'error');
+            }
+        }
+
+        /**
+         * 摸下一張牌
+         */
+        function drawNextTile() {
+            if (isGameOver) return;
+
+            if (drawnPool.length === 0) {
+                isGameOver = true;
+                drawButton.disabled = true;
+                showMessage("牌堆已經摸完了！遊戲結束！", 'warning');
+                return;
+            }
+
+            // 1. 隨機抽取一張牌
+            const randomIndex = Math.floor(Math.random() * drawnPool.length);
+            drawnTile = drawnPool.splice(randomIndex, 1)[0];
+
+            // 2. 更新顯示
+            drawnTileElement.innerHTML = drawnTile.value;
+            drawnTileElement.className = `drawn-tile-display inline-flex items-center justify-center rounded-lg w-32 h-32 p-4 text-center font-black ${drawnTile.className}`;
+            
+            // 3. 更新訊息
+            remainingCountElement.textContent = `牌堆剩餘 ${drawnPool.length} 張`;
+            showMessage(`摸到了 ${drawnTile.value}。在賓果盤上找到它並點擊！`);
+            
+            // 4. 移除所有賓果線高亮，但保留 hit 狀態
+            document.querySelectorAll('.bingo-line').forEach(el => el.classList.remove('bingo-line'));
+
+            drawButton.disabled = false;
+        }
+
+        /**
+         * 顯示遊戲訊息
+         * @param {string} message 要顯示的文字
+         * @param {string} type 訊息類型 ('info', 'error', 'warning')
+         */
+        function showMessage(message, type = 'info') {
+            messageBox.textContent = message;
+            messageBox.className = 'min-h-[6rem] p-4 rounded-lg text-sm italic font-medium';
+
+            switch (type) {
+                case 'error':
+                    messageBox.classList.add('bg-red-50', 'border-l-4', 'border-red-400', 'text-red-800');
+                    break;
+                case 'warning':
+                    messageBox.classList.add('bg-yellow-50', 'border-l-4', 'border-yellow-400', 'text-yellow-800');
+                    break;
+                case 'info':
+                default:
+                    messageBox.classList.add('bg-blue-50', 'border-l-4', 'border-blue-400', 'text-blue-800');
+                    break;
+            }
+        }
+
+        /**
+         * 初始化遊戲
+         */
+        function initGame() {
+            // 1. 重設狀態
+            isGameOver = false;
+            drawnTile = null;
+
+            // 2. 創建賓果盤數據
+            createBingoCardData();
+            
+            // 3. 創建摸牌池 (使用所有 34 種牌型)
+            drawnPool = [...TILE_TYPES];
+            shuffleArray(drawnPool);
+
+            // 4. 渲染 UI
+            renderBingoCard();
+            drawButton.disabled = false;
+            drawnTileElement.innerHTML = '開始';
+            drawnTileElement.className = 'drawn-tile-display inline-flex items-center justify-center rounded-lg w-32 h-32 p-4 text-center font-black';
+            remainingCountElement.textContent = `牌堆剩餘 ${drawnPool.length} 張`;
+            showMessage("點擊「摸下一張牌」開始遊戲。在賓果盤上點擊匹配的牌來標記。");
+            
+            // 預先標記自由格 (索引 12)
+            const freeCell = gridElement.children[12];
+            if (freeCell) {
+                freeCell.classList.add('hit');
+            }
+        }
+
+        // 綁定事件
+        drawButton.addEventListener('click', drawNextTile);
+        resetButton.addEventListener('click', initGame);
+
+        // 首次載入
+        window.onload = initGame;
+    </script>
+</body>
+</html>
